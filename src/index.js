@@ -3,6 +3,9 @@ const elementIds = /** @type {const} */([ 'modelSelect', 'variantSelect', 'weigh
 /** @type {{[K in (typeof elementIds)[number]]:HTMLInputElement }} */
 const elements = Object.fromEntries(elementIds.map(v=>([v,document.getElementById(v)])))
 
+const urlParams = new URLSearchParams(location.search);
+const hasUrlState = urlParams.has('m');
+
 // ═══════════════════════════════════════════════════
 // TESLA MODEL DATABASE
 // ═══════════════════════════════════════════════════
@@ -67,7 +70,13 @@ const savePrefs = () => {
   } catch(e) {}
 }
 
-const prefs = loadPrefs();
+const prefs = hasUrlState ? {
+  model:    urlParams.get('m')  ?? undefined,
+  variant:  urlParams.get('v')  ?? undefined,
+  weight:   urlParams.get('wt') ?? undefined,
+  prot:     urlParams.get('pt') ?? undefined,
+  minSpeed: urlParams.get('ns') ?? undefined
+} : loadPrefs();
 
 // ═══════════════════════════════════════════════════
 // PHYSICS
@@ -152,8 +161,8 @@ const renderModelInfo = (model, variant) => {
 
 const badge = (lbl, val) =>  '<div class="model-badge"><span class="badge-label">'+lbl+'</span><span class="badge-val">'+val+'</span></div>';
 
-elements.modelSelect.addEventListener('change', () => { populateVariants(false); savePrefs(); });
-elements.variantSelect.addEventListener('change', () => { applyCarDefaults(); savePrefs(); });
+elements.modelSelect.addEventListener('change', () => { populateVariants(false); savePrefs(); encodeUrl(); });
+elements.variantSelect.addEventListener('change', () => { applyCarDefaults(); savePrefs(); encodeUrl(); });
 populateVariants(true);
 
 // Restore sliders and minSpeed from localStorage (after variant applied, so we don't overwrite maxSpeed)
@@ -165,6 +174,46 @@ if (prefs.minSpeed !== undefined) elements.minSpeed.value   = prefs.minSpeed;
 // STOPS
 // ═══════════════════════════════════════════════════
 const stops = [];
+
+// ═══════════════════════════════════════════════════
+// URL STATE — encode/decode app state in query params
+// ═══════════════════════════════════════════════════
+const encodeUrl = () => {
+  const p = new URLSearchParams();
+  p.set('m',  elements.modelSelect.value);
+  p.set('v',  elements.variantSelect.value);
+  p.set('sp', elements.startPct.value);
+  p.set('td', elements.totalDist.value);
+  p.set('ap', elements.arrivalPct.value);
+  p.set('xs', elements.maxSpeed.value);
+  p.set('ns', elements.minSpeed.value);
+  p.set('ck', elements.maxChargeKw.value);
+  p.set('cm', elements.carMass.value);
+  p.set('wt', elements.weightSlider.value);
+  p.set('pt', elements.protSlider.value);
+  if (stops.length > 0)
+    p.set('st', stops.map(s => `${s.cumDist||0}:${s.detour||0}:${s.maxKw||currentCar.maxKw}`).join(','));
+  history.replaceState(null, '', '?' + p.toString());
+};
+
+const loadFromUrl = () => {
+  if (!hasUrlState) return;
+  const g = (k) => urlParams.get(k);
+  if (g('sp')) elements.startPct.value    = g('sp');
+  if (g('td')) elements.totalDist.value   = g('td');
+  if (g('ap')) elements.arrivalPct.value  = g('ap');
+  if (g('xs')) elements.maxSpeed.value    = g('xs');
+  if (g('ck')) elements.maxChargeKw.value = g('ck');
+  if (g('cm')) elements.carMass.value     = g('cm');
+  const st = g('st');
+  if (st) {
+    stops.length = 0;
+    st.split(',').forEach(part => {
+      const [d, det, kw] = part.split(':').map(Number);
+      stops.push({ cumDist: d||0, detour: det||0, maxKw: kw||currentCar.maxKw });
+    });
+  }
+};
 
 const makeInputUnit = (labelText, placeholder, val, unit, onChange) => {
   const wrap = document.createElement('div');
@@ -185,8 +234,8 @@ const renderStops = () => {
     const row = document.createElement('div'); row.className = 'stop-row';
     const lbl = document.createElement('span'); lbl.className = 'stop-number'; lbl.textContent = 'STOP '+(i+1);
     row.appendChild(lbl);
-    row.appendChild(makeInputUnit('Distance from Origin','km from start', s.cumDist||'','km',(v) => {stops[i].cumDist=parseFloat(v)||0;}));
-    row.appendChild(makeInputUnit('Detour (round-trip)','extra km', s.detour||'','km',(v) => {stops[i].detour=parseFloat(v)||0;}));
+    row.appendChild(makeInputUnit('Distance from Origin','km from start', s.cumDist||'','km',(v) => {stops[i].cumDist=parseFloat(v)||0; encodeUrl();}));
+    row.appendChild(makeInputUnit('Detour (round-trip)','extra km', s.detour||'','km',(v) => {stops[i].detour=parseFloat(v)||0; encodeUrl();}));
 
     const kw = document.createElement('div');
     const kl = document.createElement('label'); kl.textContent = 'Max Charge Rate';
@@ -194,7 +243,7 @@ const renderStops = () => {
     const ki = document.createElement('input'); ki.type='number'; ki.min='1'; ki.max='500'; ki.step='5';
     ki.value = s.maxKw !== undefined ? s.maxKw : currentCar.maxKw;
     const ku = document.createElement('span'); ku.className = 'input-unit-inline'; ku.textContent = 'kW';
-    ki.addEventListener('input', () => { stops[i].maxKw = parseFloat(ki.value)||currentCar.maxKw; });
+    ki.addEventListener('input', () => { stops[i].maxKw = parseFloat(ki.value)||currentCar.maxKw; encodeUrl(); });
     kiw.appendChild(ki); kiw.appendChild(ku); kw.appendChild(kl); kw.appendChild(kiw);
     row.appendChild(kw);
 
@@ -203,6 +252,7 @@ const renderStops = () => {
     row.appendChild(btn);
     list.appendChild(row);
   });
+  encodeUrl();
 }
 
 const weightLabel = () => {
@@ -413,9 +463,12 @@ const displayResults = (result, allStops, startKwh, arrKwh, totalDist, startPct,
 // ═══════════════════════════════════════════════════
 // WIRE UP EVENTS
 // ═══════════════════════════════════════════════════
-elements.weightSlider.addEventListener('input', () => { savePrefs(); });
-elements.protSlider.addEventListener('input',  () => { savePrefs(); });
-elements.minSpeed.addEventListener('input',    () => { savePrefs(); });
+elements.weightSlider.addEventListener('input', () => { savePrefs(); encodeUrl(); });
+elements.protSlider.addEventListener('input',  () => { savePrefs(); encodeUrl(); });
+elements.minSpeed.addEventListener('input',    () => { savePrefs(); encodeUrl(); });
+['startPct','totalDist','arrivalPct','maxSpeed','maxChargeKw','carMass'].forEach(id => {
+  elements[id].addEventListener('input', encodeUrl);
+});
 document.getElementById('btnAddStop').addEventListener('click',  () => { stops.push({cumDist:0,detour:0,maxKw:parseFloat(elements.maxChargeKw.value)||currentCar.maxKw}); renderStops(); });
 document.getElementById('btnCalculate').addEventListener('click', calculate);
 
@@ -480,4 +533,5 @@ document.getElementById('btnExport').addEventListener('click', () => {
 });
 
 // Init
+if (hasUrlState) loadFromUrl();
 renderStops();
