@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ideal EV Route Calculator</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/index.js" async defer></script>
+    <link rel="preload" href="/worker.js" as="script" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡️</text></svg>">
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <h1>IDEAL EV ROUTE<br /><span>CALCULATOR</span></h1>
+        <p class="subtitle">
+          // Calculates the best charger, charging, and speed combination
+          <span
+            class="tip-anchor"
+            data-tip="Runs a physics simulation to find the optimal combination of chargers, the amount of charging at each, and the ideal speed to drive at between the chargers given your requirements and route"
+            >?</span
+          >
+        </p>
+      </header>
+
+      <!-- ══════ TOP ROW ══════ -->
+      <div class="top-row">
+        <!-- VEHICLE -->
+        <div class="panel">
+          <div class="panel-title">Vehicle</div>
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <div>
+              <label for="modelSelect">Model</label>
+              <select id="modelSelect"></select>
+            </div>
+            <div>
+              <label for="variantSelect">Variant</label>
+              <select id="variantSelect"></select>
+            </div>
+          </div>
+          <div class="model-info-bar" id="modelInfoBar"></div>
+        </div>
+
+        <!-- SPEED & CHARGING -->
+        <div class="panel">
+          <div class="panel-title">Speed &amp; Charging</div>
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <div>
+              <label for="maxSpeed">Max Speed</label>
+              <div class="input-unit-wrap">
+                <input
+                  type="number"
+                  id="maxSpeed"
+                  value="322"
+                  min="30"
+                  max="322"
+                  step="5"
+                />
+                <span class="input-unit-inline">km/h</span>
+              </div>
+            </div>
+            <div>
+              <label for="minSpeed">Min Speed</label>
+              <div class="input-unit-wrap">
+                <input
+                  type="number"
+                  id="minSpeed"
+                  value="60"
+                  min="20"
+                  max="200"
+                  step="5"
+                />
+                <span class="input-unit-inline">km/h</span>
+              </div>
+            </div>
+            <div>
+              <label for="maxChargeKw">Max Charge Rate</label>
+              <div class="input-unit-wrap">
+                <input
+                  type="number"
+                  id="maxChargeKw"
+                  value="250"
+                  min="1"
+                  max="500"
+                  step="5"
+                />
+                <span class="input-unit-inline">kW</span>
+              </div>
+            </div>
+            <div>
+              <label for="carMass">Vehicle Mass</label>
+              <div class="input-unit-wrap">
+                <input
+                  type="number"
+                  id="carMass"
+                  value="2256"
+                  min="500"
+                  max="4000"
+                  step="10"
+                />
+                <span class="input-unit-inline">kg</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- OPTIMIZATION PRIORITY -->
+        <div class="panel">
+          <div class="panel-title">Optimization Priority</div>
+
+          <div class="slider-section">
+            <div class="slider-row-label">
+              <span style="color: var(--accent2)">⏱ Total Trip</span>
+              <span
+                class="tip-anchor"
+                data-tip="Minimizes door-to-door time: charge only what's needed for the next gap, skip stops when possible. Best when chargers are slow or detours are long."
+                >?</span
+              >
+              <span style="flex: 1"></span>
+              <span
+                class="tip-anchor"
+                data-tip="Maximizes driving speed: charges more at each stop so you can drive faster. Trades charging time for a higher cruise speed. Best on routes with fast chargers and short gaps."
+                >?</span
+              >
+              <span style="color: var(--orange)">☕ Drive Time</span>
+            </div>
+            <div class="slider-row" style="margin-top: 8px">
+              <input
+                type="range"
+                id="weightSlider"
+                min="0"
+                max="100"
+                value="0"
+                style="width: 100%"
+              />
+            </div>
+          </div>
+
+          <div class="slider-section">
+            <div class="slider-row-label">
+              <span style="color: var(--accent2)">🔋 None</span>
+              <span
+                class="tip-anchor"
+                data-tip="No protection: optimizer uses the full 0–100% SoC window. Fastest charging but accelerates long-term battery degradation."
+                >?</span
+              >
+              <span style="flex: 1"></span>
+              <span
+                class="tip-anchor"
+                data-tip="Max protection: targets 10–70% SoC window to reduce cell stress. If a driving gap genuinely requires more range, bounds relax symmetrically. NMC cells (LR/Performance) benefit most; LFP (Standard) is inherently more tolerant."
+                >?</span
+              >
+              <span style="color: var(--orange)">🛡 Max</span>
+            </div>
+            <div class="slider-section-title">Battery Protection</div>
+            <div class="slider-row" style="margin-top: 8px">
+              <input
+                type="range"
+                id="protSlider"
+                min="0"
+                max="100"
+                value="0"
+                style="width: 100%"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- /top-row -->
+
+      <!-- ══════ ROUTE PARAMETERS + CHARGING STOPS ══════ -->
+      <div class="panel-full">
+        <div class="panel-title">Route Parameters</div>
+        <div class="grid-3">
+          <div>
+            <label for="startPct">Starting Battery</label>
+            <div class="input-unit-wrap">
+              <input
+                type="number"
+                id="startPct"
+                value="80"
+                min="1"
+                max="100"
+                step="1"
+              />
+              <span class="input-unit-inline">%</span>
+            </div>
+          </div>
+          <div>
+            <label for="totalDist">Total Distance</label>
+            <div class="input-unit-wrap">
+              <input
+                type="number"
+                id="totalDist"
+                value="400"
+                min="1"
+                step="1"
+              />
+              <span class="input-unit-inline">km</span>
+            </div>
+          </div>
+          <div>
+            <label for="arrivalPct">Desired Arrival Battery</label>
+            <div class="input-unit-wrap">
+              <input
+                type="number"
+                id="arrivalPct"
+                value="10"
+                min="0"
+                max="100"
+                step="1"
+              />
+              <span class="input-unit-inline">%</span>
+            </div>
+          </div>
+        </div>
+        <div
+          style="
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 1px solid var(--border);
+          "
+        >
+          <div class="panel-title" style="margin-bottom: 14px">
+            Charging Stops
+            <span
+              style="
+                font-size: 9px;
+                color: var(--text3);
+                font-weight: 400;
+                letter-spacing: 0.05em;
+              "
+              >— all optional, optimizer decides which to use</span
+            >
+          </div>
+          <div class="stops-list" id="stopsList"></div>
+          <button class="btn-add" id="btnAddStop">+ Add Charging Stop</button>
+        </div>
+      </div>
+
+      <!-- ══════ CALCULATE ══════ -->
+      <button class="btn-calculate" id="btnCalculate">
+        CALCULATE IDEAL ROUTE
+      </button>
+
+      <!-- ══════ RESULTS ══════ -->
+      <div id="results">
+        <div class="warning-box" id="warningBox" style="display: none"></div>
+
+        <div class="panel-full" id="summaryPanel" style="display: none">
+          <div class="panel-title">Optimal Route Summary</div>
+          <div class="big-stats" id="bigStats"></div>
+          <div class="skipped-notice" id="skippedNotice"></div>
+        </div>
+
+        <div class="panel-full" id="segPanel" style="display: none">
+          <div class="panel-title">Segment Breakdown</div>
+          <div class="segments" id="segmentList"></div>
+        </div>
+
+        <p class="physics-note" id="physicsNote"></p>
+
+        <div id="exportSection" style="display: none; margin-top: 16px">
+          <button class="btn-export" id="btnExport">↗ EXPORT ANALYSIS</button>
+          <textarea
+            id="exportText"
+            readonly
+            style="
+              display: none;
+              width: 100%;
+              margin-top: 12px;
+              background: var(--surface2);
+              border: 1px solid var(--border2);
+              border-radius: 8px;
+              color: var(--text);
+              font-family: &quot;JetBrains Mono&quot;, monospace;
+              font-size: 11px;
+              padding: 16px;
+              resize: vertical;
+              height: 320px;
+              outline: none;
+              line-height: 1.6;
+            "
+          ></textarea>
+          <div
+            id="copyConfirm"
+            style="
+              display: none;
+              margin-top: 8px;
+              font-family: &quot;JetBrains Mono&quot;, monospace;
+              font-size: 11px;
+              color: var(--accent2);
+            "
+          >
+            ✓ Copied to clipboard
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
